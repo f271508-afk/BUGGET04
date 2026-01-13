@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>工程預算執行管理系統</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&display=swap" rel="stylesheet">
+
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+    <script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-app-app.js" type="module"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js" type="module"></script>
+    <script src="https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js" type="module"></script>
+
+    <style>
+        body { font-family: 'Noto Sans TC', sans-serif; background: #f1f5f9; }
+        .sticky-col { position: sticky; left: 0; z-index: 20; background: white; }
+        .shadow-right { box-shadow: 4px 0 6px -1px rgba(0, 0, 0, 0.05); }
+        tr:hover td { background-color: #f8fafc !important; }
+        .num-font { font-family: 'JetBrains Mono', monospace; }
+    </style>
+</head>
+
+<body class="text-slate-800">
+
+<nav class="bg-slate-900 text-white py-4 px-6 sticky top-0 z-50 shadow-lg">
+    <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-4">
+        <div class="flex items-center space-x-3">
+            <div class="bg-blue-600 p-1.5 rounded-lg">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+            </div>
+            <span class="font-bold text-lg tracking-wider">工程預算執行監控</span>
+        </div>
+
+        <div class="flex items-center space-x-4">
+            <input type="text" id="searchInput" placeholder="搜尋專案..." class="bg-slate-800 border border-slate-700 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 w-48 transition-all">
+            
+            <div class="h-6 w-px bg-slate-700 hidden sm:block"></div>
+            
+            <div class="flex items-center space-x-2">
+                <span id="saveStatus" class="text-xs text-slate-400 italic">正在連線至雲端...</span>
+                <button onclick="exportToExcel()" class="bg-slate-700 hover:bg-slate-600 px-4 py-1.5 rounded-md text-sm transition-colors shadow-sm">匯出 Excel</button>
+                <label class="bg-blue-600 hover:bg-blue-500 px-4 py-1.5 rounded-md text-sm cursor-pointer transition-colors shadow-sm">
+                    匯入資料
+                    <input type="file" id="excelInput" class="hidden" accept=".xlsx,.xls">
+                </label>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<main class="max-w-7xl mx-auto p-4 sm:p-6">
+    <div id="statsGrid" class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        </div>
+
+    <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+        <div class="overflow-x-auto">
+            <table class="w-full text-sm text-left border-collapse">
+                <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-xs font-semibold">
+                        <th class="p-4 sticky-col shadow-right whitespace-nowrap">專案名稱</th>
+                        <th class="p-4 text-right">總建坪</th>
+                        <th class="p-4 text-right">原編預算(萬)</th>
+                        <th class="p-4 text-right">執行預算(萬)</th>
+                        <th class="p-4 text-right">請款累計(萬)</th>
+                        <th class="p-4 text-center min-w-[180px]">執行進度</th>
+                    </tr>
+                </thead>
+                <tbody id="projectTableBody" class="divide-y divide-slate-100">
+                    <tr><td colspan="6" class="p-10 text-center text-slate-400">正在加載數據...</td></tr>
+                </tbody>
+                <tfoot id="tableFooter" class="bg-slate-50 font-bold border-t-2 border-slate-200">
+                    </tfoot>
+            </table>
+        </div>
+    </div>
+
+    <div id="noDataMessage" class="text-center py-20 text-slate-400 hidden">
+        <svg class="mx-auto h-12 w-12 mb-4 opacity-20" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path d="M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z" />
+        </svg>
+        <p>目前沒有任何專案資料，請匯入 Excel 檔案</p>
+    </div>
+</main>
+
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-auth.js";
+import { getFirestore, doc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+/* ---------- 配置與初始化 ---------- */
+const firebaseConfig = JSON.parse(__firebase_config);
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'construction-budget';
+
+let projectData = [];
+let currentUser = null;
+let searchTerm = '';
+
+const fmt = new Intl.NumberFormat('zh-TW', { maximumFractionDigits: 1 });
+
+/* ---------- 核心邏輯 ---------- */
+await signInAnonymously(auth).catch(console.error);
+
+onAuthStateChanged(auth, user => {
+    if (!user) return;
+    currentUser = user;
+
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'projects', 'main');
+    onSnapshot(ref, snap => {
+        projectData = snap.exists() ? snap.data().list || [] : [];
+        renderAll();
+        document.getElementById('saveStatus').innerText = '雲端已連線';
+    });
+});
+
+/* ---------- 工具函式 ---------- */
+const cleanNumber = v => {
+    if (typeof v === 'number') return v;
+    const n = parseFloat(String(v || '').replace(/,/g,'').trim());
+    return isNaN(n) ? 0 : n;
+};
+
+const pick = (row, keys) => {
+    for (const k of Object.keys(row)) {
+        for (const key of keys) {
+            if (k.toLowerCase().includes(key.toLowerCase())) return row[k];
+        }
+    }
+    return '';
+};
+
+/* ---------- 渲染 UI ---------- */
+window.renderAll = () => {
+    const filtered = projectData.filter(p => p.name.toLowerCase().includes(searchTerm.toLowerCase()));
+    renderStats(filtered);
+    renderTable(filtered);
+};
+
+const renderStats = (data) => {
+    const totalExec = data.reduce((s, p) => s + p.execBudget, 0);
+    const totalPaid = data.reduce((s, p) => s + p.paid, 0);
+    const avgProgress = totalExec > 0 ? (totalPaid / totalExec * 100).toFixed(1) : 0;
+
+    const statsGrid = document.getElementById('statsGrid');
+    statsGrid.innerHTML = `
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-blue-500">
+            <p class="text-xs text-slate-500 mb-1">總執行預算</p>
+            <p class="text-2xl font-bold num-font">${fmt.format(totalExec)} <span class="text-sm font-normal text-slate-400 font-sans">萬</span></p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-emerald-500">
+            <p class="text-xs text-slate-500 mb-1">總累計請款</p>
+            <p class="text-2xl font-bold num-font">${fmt.format(totalPaid)} <span class="text-sm font-normal text-slate-400 font-sans">萬</span></p>
+        </div>
+        <div class="bg-white p-4 rounded-xl shadow-sm border-l-4 border-amber-500">
+            <p class="text-xs text-slate-500 mb-1">平均執行進度</p>
+            <p class="text-2xl font-bold num-font">${avgProgress}%</p>
+        </div>
+    `;
+};
+
+const renderTable = (data) => {
+    const tbody = document.getElementById('projectTableBody');
+    const footer = document.getElementById('tableFooter');
+    const noData = document.getElementById('noDataMessage');
+    
+    tbody.innerHTML = '';
+    
+    if (data.length === 0) {
+        noData.classList.remove('hidden');
+        footer.innerHTML = '';
+        return;
+    }
+    noData.classList.add('hidden');
+
+    let sums = { area: 0, orig: 0, exec: 0, paid: 0 };
+
+    data.forEach(p => {
+        const ratio = p.execBudget > 0 ? Math.round(p.paid / p.execBudget * 100) : 0;
+        const color = ratio > 100 ? 'bg-red-500' : ratio > 80 ? 'bg-amber-500' : 'bg-blue-600';
+        
+        sums.area += p.area;
+        sums.orig += p.originalBudget;
+        sums.exec += p.execBudget;
+        sums.paid += p.paid;
+
+        tbody.innerHTML += `
+            <tr class="transition-colors border-b border-slate-50">
+                <td class="p-4 sticky-col shadow-right font-bold text-slate-700">${p.name}</td>
+                <td class="p-4 text-right num-font">${fmt.format(p.area)}</td>
+                <td class="p-4 text-right num-font">${fmt.format(p.originalBudget)}</td>
+                <td class="p-4 text-right num-font">${fmt.format(p.execBudget)}</td>
+                <td class="p-4 text-right num-font text-blue-700 font-medium">${fmt.format(p.paid)}</td>
+                <td class="p-4">
+                    <div class="flex items-center space-x-3">
+                        <div class="flex-1 bg-slate-100 rounded-full h-2 overflow-hidden">
+                            <div class="${color} h-full transition-all duration-500" style="width: ${Math.min(ratio, 100)}%"></div>
+                        </div>
+                        <span class="text-xs font-bold w-10 text-right ${ratio > 100 ? 'text-red-600' : ''}">${ratio}%</span>
+                    </div>
+                </td>
+            </tr>
+        `;
+    });
+
+    // 渲染合計列
+    footer.innerHTML = `
+        <tr class="bg-slate-50">
+            <td class="p-4 sticky-col shadow-right">總計 (${data.length} 案)</td>
+            <td class="p-4 text-right num-font">${fmt.format(sums.area)}</td>
+            <td class="p-4 text-right num-font">${fmt.format(sums.orig)}</td>
+            <td class="p-4 text-right num-font">${fmt.format(sums.exec)}</td>
+            <td class="p-4 text-right num-font">${fmt.format(sums.paid)}</td>
+            <td class="p-4 text-center">總進度: ${Math.round(sums.paid/sums.exec*100) || 0}%</td>
+        </tr>
+    `;
+};
+
+/* ---------- 互動功能 ---------- */
+// 搜尋過濾
+document.getElementById('searchInput').addEventListener('input', e => {
+    searchTerm = e.target.value;
+    renderAll();
+});
+
+// 匯入 Excel
+document.getElementById('excelInput').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async evt => {
+        const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+        const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+
+        projectData = rows
+            .map((r, i) => ({
+                id: Date.now() + i,
+                name: String(pick(r, ['專案', '案名', '工程'])).trim(),
+                area: cleanNumber(pick(r, ['建坪', '面積'])),
+                originalBudget: cleanNumber(pick(r, ['原編'])),
+                execBudget: cleanNumber(pick(r, ['執行'])),
+                paid: cleanNumber(pick(r, ['請款', '已請']))
+            }))
+            .filter(p => p.name && !p.name.includes('合計') && !p.name.includes('Total'));
+
+        await saveToCloud();
+    };
+    reader.readAsArrayBuffer(file);
+    e.target.value = '';
+});
+
+// 存檔至 Cloud
+async function saveToCloud() {
+    if (!currentUser) return;
+    const status = document.getElementById('saveStatus');
+    status.innerText = '正在保存變更...';
+    
+    const ref = doc(db, 'artifacts', appId, 'public', 'data', 'projects', 'main');
+    try {
+        await setDoc(ref, { list: projectData, updatedAt: new Date().toISOString() });
+        status.innerText = '已同步至雲端';
+    } catch (err) {
+        console.error(err);
+        status.innerText = '存檔失敗';
+    }
+}
+
+// 匯出 Excel
+window.exportToExcel = () => {
+    const exportData = projectData.map(p => ({
+        '專案名稱': p.name,
+        '總建坪': p.area,
+        '原編預算(萬)': p.originalBudget,
+        '執行預算(萬)': p.execBudget,
+        '請款累計(萬)': p.paid,
+        '執行進度': (p.execBudget > 0 ? (p.paid/p.execBudget) : 0)
+    }));
+    
+    const ws = XLSX.utils.json_to_sheet(exportData);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, '預算執行');
+    XLSX.writeFile(wb, `工程預算執行表_${new Date().toLocaleDateString()}.xlsx`);
+};
+</script>
+
+</body>
+</html>
